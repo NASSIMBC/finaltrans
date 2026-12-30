@@ -484,22 +484,44 @@
             applyLanguage();
         }
 
+                // --- MAP INIT ---
         function initMap() {
-    map = L.map('map', { zoomControl: false, fadeAnimation: true }).setView([36.72, 4.05], 13);
-    const themeUrl = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-    tileLayer = L.tileLayer(themeUrl, {
-        subdomains: 'abcd',
-        detectRetina: true,
-        maxZoom: 20,
-        keepBuffer: 10,
-        updateWhenIdle: false,
-        attribution: ''
-    }).addTo(map);
+            map = L.map('map', { zoomControl: false, fadeAnimation: true }).setView([36.72, 4.05], 13);
 
-    chargerEvenements();
-    setInterval(chargerEvenements, 30000);
-    applyLanguage();
-}
+            const cartoUrl = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+            const osmUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+            tileLayer = L.tileLayer(cartoUrl, {
+                subdomains: 'abcd',
+                detectRetina: true,
+                maxZoom: 20,
+                keepBuffer: 10,
+                updateWhenIdle: false,
+                attribution: ''
+            }).addTo(map);
+
+            // Si les tuiles CartoDB échouent (écran noir), bascule automatiquement sur OpenStreetMap
+            let fallbackUsed = false;
+            tileLayer.on('tileerror', () => {
+                if (fallbackUsed) return;
+                fallbackUsed = true;
+                map.removeLayer(tileLayer);
+                tileLayer = L.tileLayer(osmUrl, {
+                    maxZoom: 19,
+                    keepBuffer: 10,
+                    updateWhenIdle: false,
+                    attribution: ''
+                }).addTo(map);
+            });
+
+            // Force le recalcul de la taille sur iPhone / Safari
+            setTimeout(() => { map.invalidateSize(); }, 200);
+
+            chargerEvenements();
+            setInterval(chargerEvenements, 30000);
+            applyLanguage(); // Appliquer la langue au démarrage
+        }
+        initMap();
 
         // --- GESTION NEWS ---
         function openNews() { document.getElementById('newsModal').classList.add('active'); fetchNews(); }

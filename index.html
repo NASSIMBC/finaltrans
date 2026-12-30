@@ -474,7 +474,7 @@
         // --- MAP INIT ---
         function initMap() {
             map = L.map('map', { zoomControl: false, fadeAnimation: true }).setView([36.72, 4.05], 13);
-            const themeUrl = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+            const themeUrl = 'https://basemaps.cartocdn.com/rastertiles/voyager/15/16046/12355.png?key=cb1_5wtv_1_7f508ba46f0f5ba77c5cf5a0';
             tileLayer = L.tileLayer(themeUrl, {
                 detectRetina: true, maxZoom: 20, keepBuffer: 10, updateWhenIdle: false, attribution: ''
             }).addTo(map);

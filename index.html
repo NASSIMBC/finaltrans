@@ -49,7 +49,7 @@
         body.rtl .bus-matricule { margin-left: 0; margin-right: 5px; }
         body.rtl .profile-chip { padding: 6px 6px 6px 16px; }
         
-        #map { position: fixed; inset: 0; height: 100dvh; width: 100%; z-index: 1; background: #111; }
+        #map { position: fixed; inset: 0; height: 100vh; height: 100dvh; width: 100%; z-index: 1; background: #111; }
         .leaflet-control-attribution { display: none; }
 
         /* --- ANIMATIONS --- */
@@ -401,7 +401,7 @@
 
         let rechercheActive = false; let currentRouteLayer = null; let isVisibleToDriver = true;
         let userLat, userLon, userMarker; let userSpeed = 0; let busMarkers = {}; let map; let tileLayer; let isTraveling = false;
-        let eventMarkers = []; 
+        let eventMarkers = []; let busStopsLayer = null;
         const session = JSON.parse(localStorage.getItem('user_session'));
 
         // --- DICTIONNAIRE DE LANGUES ---
@@ -484,8 +484,13 @@
             applyLanguage();
         }
 
-                // --- MAP INIT ---
+        // --- MAP INIT ---
         function initMap() {
+            if (typeof L === 'undefined') {
+                console.error("Leaflet non chargé");
+                return;
+            }
+
             map = L.map('map', { zoomControl: false, fadeAnimation: true }).setView([36.72, 4.05], 13);
 
             const cartoUrl = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
@@ -493,8 +498,7 @@
 
             tileLayer = L.tileLayer(cartoUrl, {
                 subdomains: 'abcd',
-                detectRetina: true,
-                maxZoom: 20,
+                maxZoom: 19,
                 keepBuffer: 10,
                 updateWhenIdle: false,
                 attribution: ''
@@ -514,8 +518,14 @@
                 }).addTo(map);
             });
 
+            busStopsLayer = L.layerGroup().addTo(map);
+            map.on('moveend', chargerArretsOsm);
+
             // Force le recalcul de la taille sur iPhone / Safari
-            setTimeout(() => { map.invalidateSize(); }, 200);
+            requestAnimationFrame(() => map.invalidateSize());
+            setTimeout(() => map.invalidateSize(), 250);
+            window.addEventListener('resize', () => map && map.invalidateSize());
+            window.addEventListener('orientationchange', () => setTimeout(() => map && map.invalidateSize(), 300));
 
             chargerEvenements();
             setInterval(chargerEvenements, 30000);
@@ -561,6 +571,7 @@
         }
 
         async function chargerEvenements() {
+            if (!map) return;
             try {
                 const res = await fetch(SERVER_URL + '/api/get-events'); const events = await res.json();
                 eventMarkers.forEach(m => map.removeLayer(m)); eventMarkers = [];
@@ -615,7 +626,9 @@
             navigator.geolocation.watchPosition(pos => {
                 userLat = pos.coords.latitude; userLon = pos.coords.longitude; userSpeed = pos.coords.speed || 0;
                 let speedKmH = userSpeed * 3.6; if (speedKmH > 15) { isTraveling = true; } else { isTraveling = false; }
-                if(!userMarker) { userMarker = L.marker([userLat, userLon], {icon: iconUser}).addTo(map); map.setView([userLat, userLon], 14); } else { userMarker.setLatLng([userLat, userLon]); }
+                if(map) {
+                    if(!userMarker) { userMarker = L.marker([userLat, userLon], {icon: iconUser}).addTo(map); map.setView([userLat, userLon], 14); } else { userMarker.setLatLng([userLat, userLon]); }
+                }
                 if(rechercheActive) fetchBus();
             }, err => console.log(err), { enableHighAccuracy: true });
         }
@@ -654,7 +667,7 @@
 
         function lancerRecherche() {
             const dep = document.getElementById('txtDepart').value; const arr = document.getElementById('txtArrivee').value;
-            if (currentRouteLayer) { map.removeLayer(currentRouteLayer); currentRouteLayer = null; }
+            if (currentRouteLayer && map) { map.removeLayer(currentRouteLayer); currentRouteLayer = null; }
             document.querySelectorAll('.leaflet-marker-icon .terminus-flag').forEach(el => el.parentElement.remove());
             if(!dep && !arr) return alert("Remplissez au moins une ville !");
             isTraveling = false; rechercheActive = true;
@@ -664,7 +677,7 @@
         }
 
         async function afficherTrajet(bus) {
-            if (!bus.terminus_officiel) return;
+            if (!map || !bus.terminus_officiel) return;
             if (currentRouteLayer) { map.removeLayer(currentRouteLayer); currentRouteLayer = null; }
             const start = `${bus.current_lon},${bus.current_lat}`; const end = `${bus.terminus_officiel.lon},${bus.terminus_officiel.lat}`;
             const url = `https://router.project-osrm.org/route/v1/driving/${start};${end}?overview=full&geometries=geojson`;
@@ -682,7 +695,7 @@
         }
 
         async function fetchBus() {
-            if(!rechercheActive && !sharedBusId) return; 
+            if(!map || (!rechercheActive && !sharedBusId)) return; 
             const container = document.getElementById('busList');
             const dep = document.getElementById('txtDepart').value;
             const arr = document.getElementById('txtArrivee').value;
@@ -752,8 +765,8 @@
             } catch(e) { console.error(e); }
         }
 
-        let busStopsLayer = L.layerGroup().addTo(map); 
         async function chargerArretsOsm() {
+            if (!map || !busStopsLayer) return;
             const bounds = map.getBounds();
             if(map.getZoom() < 14) { busStopsLayer.clearLayers(); return; }
             const south = bounds.getSouth(); const west = bounds.getWest(); const north = bounds.getNorth(); const east = bounds.getEast();
@@ -768,7 +781,6 @@
                 });
             } catch (e) { console.error("Erreur OSM:", e); }
         }
-        map.on('moveend', chargerArretsOsm);
         
         setInterval(fetchBus, 1000); 
     </script>

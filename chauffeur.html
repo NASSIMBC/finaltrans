@@ -11,8 +11,8 @@
 
     <style>
         :root { --bg-dark: #0f172a; --card-bg: rgba(30, 41, 59, 0.95); --accent: #d4fb79; --danger: #ef4444; --text-main: #ffffff; }
-        body { margin: 0; font-family: 'Urbanist', sans-serif; background: black; overflow: hidden; }
-        #map { height: 100vh; width: 100%; z-index: 1; }
+        html, body { margin: 0; padding: 0; height: 100%; width: 100%; font-family: 'Urbanist', sans-serif; background: #0f172a; overflow: hidden; }
+        #map { position: fixed; inset: 0; height: 100dvh; width: 100vw; z-index: 1; background: #0f172a; }
         .leaflet-control-attribution { display: none; }
         .top-bar { position: absolute; top: 20px; left: 20px; right: 20px; display: flex; justify-content: space-between; align-items: center; z-index: 1000; pointer-events: none; }
         .profile-btn { pointer-events: auto; background: var(--card-bg); width: 45px; height: 45px; border-radius: 50%; display: flex; justify-content: center; align-items: center; border: 2px solid var(--accent); cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
@@ -55,7 +55,17 @@
 </head>
 <body>
 
-    <script>if(!localStorage.getItem('user_session')) window.location.href = '/connexion';</script>
+    <script>
+        (function() {
+            try {
+                const raw = localStorage.getItem('user_session');
+                const parsed = raw ? JSON.parse(raw) : null;
+                if (!parsed || !parsed.user) window.location.href = '/connexion';
+            } catch (e) {
+                window.location.href = '/connexion';
+            }
+        })();
+    </script>
 
     <div id="map"></div>
 
@@ -95,13 +105,11 @@
             </div>
 
             <div class="section-separator">Aller</div>
-            <div id="tarifsContainerAller">
-                </div>
+            <div id="tarifsContainerAller"></div>
             <button class="btn-add-tarif" onclick="ajouterLigneTarif('Aller')"><i class="fas fa-plus"></i> Ajouter une destination</button>
 
             <div class="section-separator">Retour</div>
-            <div id="tarifsContainerRetour">
-                </div>
+            <div id="tarifsContainerRetour"></div>
             <button class="btn-add-tarif" onclick="ajouterLigneTarif('Retour')"><i class="fas fa-plus"></i> Ajouter une destination</button>
 
             <div class="section-title">Informations</div>
@@ -143,7 +151,13 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
     <script>
         const SERVER_URL = "https://finaltrans.onrender.com"; 
-        const session = JSON.parse(localStorage.getItem('user_session'));
+        let session = { user: {} };
+        try {
+            const parsed = JSON.parse(localStorage.getItem('user_session') || '{}');
+            if (parsed && parsed.user) session = parsed;
+        } catch (e) {
+            console.warn('Session invalide:', e);
+        }
         
         let map, userMarker;
         let watchId = null;
@@ -161,25 +175,52 @@
         let clientMarkers = []; 
 
         function init() {
+            const user = session.user || {};
+
             // Remplir infos de base
-            document.getElementById('pName').value = session.user.nom_complet || '';
-            document.getElementById('pModele').value = session.user.modele_vehicule || '';
-            document.getElementById('pMatricule').value = session.user.matricule_vehicule || '';
-            document.getElementById('pVdep').value = session.user.ville_depart || '';
-            document.getElementById('pVarr').value = session.user.ville_arrivee || '';
-            document.getElementById('pTicketActive').checked = session.user.ticket_actif || false;
+            document.getElementById('pName').value = user.nom_complet || '';
+            document.getElementById('pModele').value = user.modele_vehicule || '';
+            document.getElementById('pMatricule').value = user.matricule_vehicule || '';
+            document.getElementById('pVdep').value = user.ville_depart || '';
+            document.getElementById('pVarr').value = user.ville_arrivee || '';
+            document.getElementById('pTicketActive').checked = Boolean(user.ticket_actif);
 
             // --- CHARGER LES TARIFS ---
-            const tarifs = session.user.tarifs || [];
-            // Si c'est vide ou pas encore au nouveau format, on peut initier par défaut
+            const tarifs = Array.isArray(user.tarifs) ? user.tarifs : [];
             chargerTarifsUI(tarifs);
 
-            const startLat = session.user.dep_lat || 36.72;
-            const startLon = session.user.dep_lon || 4.05;
+            if (typeof L === 'undefined') {
+                console.error('Leaflet non chargé');
+                return;
+            }
+
+            const startLat = Number.isFinite(Number(user.dep_lat)) ? Number(user.dep_lat) : 36.72;
+            const startLon = Number.isFinite(Number(user.dep_lon)) ? Number(user.dep_lon) : 4.05;
+
             map = L.map('map', { zoomControl: false }).setView([startLat, startLon], 13);
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+
+            const darkTiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                maxZoom: 19,
+                subdomains: 'abcd'
+            });
+            const osmFallback = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19
+            });
+
+            let fallbackApplied = false;
+            darkTiles.on('tileerror', () => {
+                if (!fallbackApplied && map.hasLayer(darkTiles)) {
+                    fallbackApplied = true;
+                    map.removeLayer(darkTiles);
+                    osmFallback.addTo(map);
+                }
+            });
+            darkTiles.addTo(map);
 
             chargerLigneSurCarte();
+
+            requestAnimationFrame(() => map.invalidateSize());
+            window.addEventListener('resize', () => map && map.invalidateSize());
         }
 
         // --- LOGIQUE TARIFS MULTIPLES ---
@@ -188,7 +229,9 @@
             document.getElementById('tarifsContainerRetour').innerHTML = '';
             
             tarifs.forEach(t => {
-                creerLigneTarifDOM(t.type, t.dest, t.prix);
+                if (t && (t.type === 'Aller' || t.type === 'Retour')) {
+                    creerLigneTarifDOM(t.type, t.dest || '', t.prix || '');
+                }
             });
         }
 
@@ -200,7 +243,7 @@
             const container = document.getElementById(type === 'Aller' ? 'tarifsContainerAller' : 'tarifsContainerRetour');
             const div = document.createElement('div');
             div.className = 'tarif-row';
-            div.dataset.type = type; // Pour récupérer plus tard
+            div.dataset.type = type;
             div.innerHTML = `
                 <input type="text" class="input-field tarif-dest" placeholder="Destination (ex: Alger)" value="${destVal}">
                 <input type="number" class="input-field tarif-price" placeholder="Prix" value="${prixVal}">
@@ -211,13 +254,11 @@
 
         function recupererTarifsDepuisUI() {
             const tarifs = [];
-            // Aller
             document.querySelectorAll('#tarifsContainerAller .tarif-row').forEach(row => {
                 const dest = row.querySelector('.tarif-dest').value;
                 const prix = row.querySelector('.tarif-price').value;
                 if(dest && prix) tarifs.push({ type: 'Aller', dest: dest, prix: prix });
             });
-            // Retour
             document.querySelectorAll('#tarifsContainerRetour .tarif-row').forEach(row => {
                 const dest = row.querySelector('.tarif-dest').value;
                 const prix = row.querySelector('.tarif-price').value;
@@ -228,20 +269,21 @@
 
         // --- FONCTIONS EXISTANTES ---
         function chargerLigneSurCarte() {
+            if (!map || !session.user) return;
             const iconDep = L.icon({ iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png', iconSize: [25, 41], iconAnchor: [12, 41] });
             const iconArr = L.icon({ iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png', iconSize: [25, 41], iconAnchor: [12, 41] });
-            if(session.user.dep_lat) {
+            if(session.user.dep_lat && session.user.dep_lon) {
                 if(markerDep) map.removeLayer(markerDep);
                 markerDep = L.marker([session.user.dep_lat, session.user.dep_lon], {icon: iconDep, draggable: false}).addTo(map);
             }
-            if(session.user.arr_lat) {
+            if(session.user.arr_lat && session.user.arr_lon) {
                 if(markerArr) map.removeLayer(markerArr);
                 markerArr = L.marker([session.user.arr_lat, session.user.arr_lon], {icon: iconArr, draggable: false}).addTo(map);
             }
         }
 
         async function updateDynamicRoute(currentLat, currentLon, directionName) {
-            if (!session.user.dep_lat || !session.user.arr_lat) return;
+            if (!map || !session.user.dep_lat || !session.user.arr_lat) return;
             let targetLat, targetLon;
             const dir = (directionName || "").toLowerCase();
             const vArr = (session.user.ville_arrivee || "").toLowerCase();
@@ -275,7 +317,6 @@
         }
 
         async function sauvegarderProfil() {
-            // Récupérer les tarifs multiples
             const tarifsList = recupererTarifsDepuisUI();
 
             const data = {
@@ -286,7 +327,7 @@
                 ville_depart: document.getElementById('pVdep').value,
                 ville_arrivee: document.getElementById('pVarr').value,
                 ticket_actif: document.getElementById('pTicketActive').checked,
-                tarifs: tarifsList // On envoie la liste JSON
+                tarifs: tarifsList
             };
             if(markerDep) { const pos = markerDep.getLatLng(); data.dep_lat = pos.lat; data.dep_lon = pos.lng; }
             if(markerArr) { const pos = markerArr.getLatLng(); data.arr_lat = pos.lat; data.arr_lon = pos.lng; }
